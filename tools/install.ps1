@@ -90,7 +90,7 @@ foreach ($file in @('balance-pet.ps1', 'pet-host.ps1', 'account-client.ps1', 'us
     'launch_balance_pet.cmd', '启动余额桌宠.cmd', '启动余额桌宠.vbs')) {
   Copy-Item -LiteralPath (Join-Path $petSource $file) -Destination $liveRoot -Force
 }
-Copy-Item -Path (Join-Path $petSource 'assets\*') -Destination (Join-Path $liveRoot 'assets') -Force
+Copy-Item -Path (Join-Path $petSource 'assets\*') -Destination (Join-Path $liveRoot 'assets') -Recurse -Force
 if (-not (Test-Path -LiteralPath (Join-Path $liveRoot 'data\balance-log.csv'))) {
   'timestamp,balance,currency,source,window' | Set-Content -LiteralPath (Join-Path $liveRoot 'data\balance-log.csv') -Encoding utf8
 }

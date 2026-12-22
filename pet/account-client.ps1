@@ -66,10 +66,23 @@ function Get-QuotaWindowLabel {
 function Get-QuotaResetText {
   param([string]$Kind, [array]$Windows, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
   if ($Kind -ne 'quota') { return '' }
-  $next = $Windows | Where-Object { $null -ne $_.ResetsAt } | Sort-Object ResetsAt | Select-Object -First 1
-  if (-not $next) { return '重置时间暂不可用' }
-  $seconds = [long]$next.ResetsAt - $Now.ToUnixTimeSeconds()
-  if ($seconds -le 0) { return ($next.Label + ' 已到重置时间，等待刷新') }
+  $available = @($Windows | Where-Object { $null -ne $_.ResetsAt })
+  if (-not $available.Count) { return '重置时间暂不可用' }
+  $nowSeconds = $Now.ToUnixTimeSeconds()
+  $lines = foreach ($window in $available) {
+    $seconds = [long]$window.ResetsAt - $nowSeconds
+    if ($available.Count -eq 1) {
+      if ($seconds -le 0) { return ($window.Label + ' 已到重置时间，等待刷新') }
+      return ($window.Label + ' 重置还剩 ' + (Format-QuotaDuration $seconds))
+    }
+    $time = if ($seconds -le 0) { '待刷新' } else { Format-QuotaDuration $seconds }
+    $window.Label + ' 重置 ' + $time
+  }
+  return ($lines -join '｜')
+}
+
+function Format-QuotaDuration {
+  param([long]$Seconds)
   $minutes = [long][Math]::Ceiling($seconds / 60.0)
   $days = [long][Math]::Floor($minutes / 1440.0)
   $hours = [long][Math]::Floor(($minutes % 1440) / 60.0)
@@ -77,7 +90,20 @@ function Get-QuotaResetText {
   if ($days -gt 0) { $parts += ($days.ToString() + 'd') }
   if ($hours -gt 0 -or $days -gt 0) { $parts += ($hours.ToString() + 'h') }
   $parts += (($minutes % 60).ToString() + 'm')
-  return ($next.Label + ' 重置还剩 ' + ($parts -join ' '))
+  return ($parts -join ' ')
+}
+
+# Only celebrate a previously observed deadline once its replacement is confirmed.
+function Test-QuotaWindowRenewed {
+  param([array]$Previous, [array]$Current, [DateTimeOffset]$Now = [DateTimeOffset]::UtcNow)
+  $stamp = $Now.ToUnixTimeSeconds()
+  foreach ($old in $Previous) {
+    if ($null -eq $old.ResetsAt -or $old.ResetsAt -gt $stamp) { continue }
+    foreach ($new in $Current) {
+      if ($new.Label -eq $old.Label -and $new.ResetsAt -gt $stamp) { return $true }
+    }
+  }
+  return $false
 }
 
 function ConvertTo-AccountDisplay {

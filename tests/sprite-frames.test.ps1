@@ -12,7 +12,7 @@ $petSource = Join-Path $ProjectRoot 'pet\balance-pet.ps1'
 $parseTokens = $null; $parseErrors = $null
 $petAst = [Management.Automation.Language.Parser]::ParseFile($petSource, [ref]$parseTokens, [ref]$parseErrors)
 Assert-Sprite ($parseErrors.Count -eq 0) 'The desktop pet has syntax errors.'
-foreach ($name in @('Import-Bitmap', 'Set-Look', 'Get-RenderedExpression')) {
+foreach ($name in @('Import-Bitmap', 'Set-Look', 'Set-PetCharacter', 'Get-RenderedExpression', 'Get-WorkingFrame', 'Get-SavedState', 'Save-PetPosition')) {
   $definition = $petAst.Find({ param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name }.GetNewClosure(), $true)
   Assert-Sprite ($null -ne $definition) ('Missing function: ' + $name)
   . ([scriptblock]::Create($definition.Extent.Text))
@@ -28,6 +28,8 @@ $assetDirectory = Join-Path $ProjectRoot 'pet\assets'
 $fixture = Join-Path ([IO.Path]::GetTempPath()) ('pet-sprite-test-' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $fixture | Out-Null
 $fixtureFiles = @()
+$script:CharacterLooks = @{}
+$script:Character = 'deepseek'
 $script:Sprites = @{}
 try {
   foreach ($file in @('pet-base.png', 'pet-normal.png', 'pet-blink.png', 'pet-look-03.png')) {
@@ -85,6 +87,53 @@ try {
   Assert-Sprite ((Get-RenderedExpression -Now $now) -eq 'sad') 'A query error must not be presented as low balance.'
   $script:State.Expression = 'sleepy'; $script:State.TaskBusy = $true
   Assert-Sprite ((Get-RenderedExpression -Now $now) -eq 'working') 'An active task must take priority over sleep and balance poses.'
+  $script:AssetDir = $assetDirectory
+  $script:SpriteW = 320
+  $script:SpriteH = 400
+  $script:BaseX = 40
+  $script:BaseY = 70
+  $script:StateFile = Join-Path $fixture 'pet-state.json'
+  $fixtureFiles += $script:StateFile
+  $script:State.TaskPhase = 'thinking'
+  $script:State.LastError = $null
+  $script:State.LowBalance = $false
+  $script:State.Expression = 'normal'
+  $script:State.LastInteraction = $now
+  Assert-Sprite (Set-PetCharacter gpt) 'Could not load GPT artwork.'
+  Assert-Sprite (-not $script:WorkingAtlas -and -not $script:Sprites.blink) 'Whale frames leaked into GPT.'
+  Assert-Sprite ($script:LookFiles.Count -eq 10 -and ($script:LookFiles | Sort-Object -Unique).Count -eq 10) 'Expected ten distinct GPT appearances.'
+  foreach ($look in $script:LookFiles) {
+    Assert-Sprite (Set-Look $look) "Could not select $look"
+  }
+  $coffee = Join-Path $assetDirectory 'gpt\pet-relaxed.png'
+  Assert-Sprite (Set-Look $coffee) 'The coffee pose must be selectable.'
+  $script:State.LookPreviewUntil = $now.AddSeconds(3)
+  Assert-Sprite ((Get-RenderedExpression -Now $now) -eq 'normal') 'A task hid the selected pose preview.'
+  Assert-Sprite ((Get-RenderedExpression -Now $now.AddSeconds(3)) -eq 'thinking') 'Task pose did not resume.'
+  $script:State.LookPreviewUntil = [datetime]::MinValue
+  foreach ($pose in 'base','dragging','thinking','working','sleepy','relaxed','sad','reset') {
+    $sprite = $script:Sprites[$pose]
+    $bounds = [PetArt]::AlphaBounds($sprite, 8)
+    Assert-Sprite ($sprite.Width -eq 320 -and $sprite.Height -eq 400 -and $bounds[2] -gt 200 -and
+      $bounds[3] -gt 250 -and $bounds[1] -gt 80 -and $sprite.GetPixel(0,0).A -eq 0) "Empty or cropped GPT sprite: $pose"
+  }
+  Assert-Sprite ((Get-RenderedExpression) -eq 'thinking' -and (Get-WorkingFrame) -eq 0) 'GPT should paint while thinking.'
+  $script:State.TaskPhase = 'working'
+  Assert-Sprite ((Get-RenderedExpression) -eq 'working') 'GPT should run during tool use.'
+  $script:Drag = @{Active=$true;Moved=$true}
+  Assert-Sprite ((Get-RenderedExpression) -eq 'dragging') 'Dragging should use the dizzy pose.'
+  $script:Drag.Active = $false
+  $script:State.TaskBusy = $false
+  Assert-Sprite ((Get-RenderedExpression -Now $now) -eq 'normal' -and $script:LookFiles[$script:LookIndex] -eq $coffee) 'Manual pose lost after drag and task.'
+  Assert-Sprite ((Get-RenderedExpression -Now $now.AddSeconds(45)) -eq 'relaxed') 'Automatic idle pose was lost.'
+  Save-PetPosition
+  $saved = Get-SavedState
+  Assert-Sprite ($saved.Character -eq 'gpt' -and $saved.CharacterLooks.gpt -eq $coffee) 'GPT appearance was not persisted.'
+  Assert-Sprite (Set-PetCharacter deepseek) 'Could not restore the whale character.'
+  Assert-Sprite ($script:WorkingAtlas -and $script:Sprites.blink -and -not $script:Sprites.dragging) 'Whale frames were not restored.'
+  Assert-Sprite (Set-PetCharacter gpt) 'Could not switch back to GPT.'
+  Assert-Sprite ($script:LookFiles[$script:LookIndex] -eq $coffee) 'Character selection reset the last appearance.'
+  'PASS: GPT artwork, task phases, drag, character switching and saved looks.'
   'PASS: real transparent eye frames, silhouette alignment, appearance-specific loading and no animation frames in the look menu.'
   'PASS: interaction, idle and account-state artwork mapping; query failures and active tasks retain priority.'
 } finally {

@@ -2,7 +2,7 @@
 
 [简体中文](README.md) | **English**
 
-A blue-haired whale maid for your Windows desktop. Her sign follows your **current model provider**, showing an API account balance or official Codex usage quota. Drag her around, interact with her, or choose from 19 appearances. She writes while Codex is working and dozes off when idle.
+Choose a DeepSeek whale maid or a white GPT dragon for your Windows desktop. The sign follows your **current model provider** and shows an API balance or official Codex quota. Each character remembers its own appearance.
 
 The project also includes a **Codex plugin**: ask the agent to check your balance or remaining quota in chat. The pet starts automatically with Codex.
 
@@ -17,10 +17,11 @@ Download: [latest Release package](https://github.com/yzcjdxmx/codex-balance-pet
 **Working on a task**
 
 <p>
+  <img src="docs/preview/gpt-thinking.png" width="220" alt="GPT dragon thinking, with both five-hour and weekly reset countdowns">
   <img src="docs/preview/working.gif" width="220" alt="Four-frame writing animation while a task runs; the pet returns to its normal state afterward">
 </p>
 
-[View all 19 appearances, artwork repairs, and state mappings](docs/artwork.md) (Chinese).
+[View both characters, artwork sources, and state mappings](docs/artwork.md) (Chinese).
 
 > PowerShell handles the transparent Windows window and animation. Node handles account queries and read-only task activity checks. No compilation or Electron is required.
 
@@ -28,15 +29,13 @@ Download: [latest Release package](https://github.com/yzcjdxmx/codex-balance-pet
 
 - **Live balance or quota:** refreshes in the background every 30 seconds by default, without blocking dragging or animation. API accounts such as DeepSeek show money; official ChatGPT accounts show remaining Codex five-hour and weekly quota percentages. The status dot is green for normal operation, orange for low balance or exhausted quota, and red for a query failure.
 - **Query status bubble:** displays `查询中. → 查询中.. → 查询中...` (querying), changing every 400 ms. The previous balance or quota from the same account stays visible during refresh.
-- **Task animation:** plays a four-frame writing loop at 160 ms per frame while Codex tasks are running, considering multiple chats and subagents. Checking the balance itself does not trigger writing. The selected appearance returns when work finishes or stops.
+- During a **Codex task**, the whale maid writes in a four-frame loop. The GPT dragon paints while thinking and jogs during tool use. Both return to their selected appearance when work ends.
 - **Drag and remember:** drag the character to move it. Position is saved in `pet-state.json` and restored on restart.
 - **Keep input focus:** enabled by default. Clicking or dragging the pet preserves focus in your current window. Toggle `不抢焦点` in the context menu; the preference is saved.
 - **Always on top:** enabled by default. Uncheck `始终置顶` to let a game or another window cover the pet; check it again to restore this behavior. The change is immediate and saved, without extra background polling.
-- **Quota reset countdown:** official Codex quota mode shows the earliest known reset window below the quota, for example `5h 重置还剩 4h 52m` (five-hour quota resets in 4 h 52 min) or `周 重置还剩 2d 3h 8m` (weekly quota resets in 2 d 3 h 8 min). Account details retain each window's exact reset time in Beijing time. The countdown remains visible with usage statistics hidden and updates locally from the last query, without extra quota requests. A passed deadline shows that it is waiting for fresh official data; missing reset times are reported as unavailable. Monetary API balances do not show a reset countdown.
-- **Earned full-quota reset notices:** when the official service reports reset opportunities, a persistent notice appears above the pet. Click `我知道了` (Got it) to dismiss it; this does not redeem a reset. Pending notices survive refreshes and restarts, acknowledgments are saved per account, and new grants trigger a new notice. Visit the Codex usage page for redemption conditions. Missing availability fields are treated as unknown, not guessed from regular quota resets. [Preview](docs/preview/reset-opportunity.png).
-- **Interaction:** click for a head-pat pose, dialogue, and an immediate balance refresh. Select `打个招呼` for a greeting with a whale plush.
-- **19 appearances:** use `换个形象` to cycle through appearances in filename order. Your selection is saved. The six newer state illustrations can also be selected manually.
-- **State artwork:** after 45 seconds of inactivity, the pet relaxes in a whale cup. At the sleep threshold, she lies down with gentle breathing and floating, fading `Zzz`. Low API balance uses a hungry bowl pose; exhausted official quota uses an empty-bowl pose; query failures use a worried face. Running tasks retain priority. See [artwork notes](docs/artwork.md) for sources, repairs, and prompts.
+- The sign shows **five-hour and weekly reset countdowns** together, for example `5h 重置 4h 52m｜周 重置 2d 3h 8m`. Each timer uses the last known deadline and waits independently for fresh data when due. Timers stay visible when usage statistics are hidden. Account details show exact Beijing times.
+- Use `切换角色` to choose the whale maid or GPT dragon and `换个形象` to cycle through 19 whale looks or all 10 dragon poses. Each dragon pose previews for three seconds before automatic actions resume. The dragon gets dizzy when dragged, takes a coffee break after 45 seconds and celebrates confirmed quota renewals. Both pets breathe and show floating Zzz when dozing.
+- **Click the pet** to refresh your account and see a head pat or puffed cheeks. The whale maid relaxes in a cup when idle, holds a bowl for low API balances and reaches out when quota runs out.
 - **Context menu:** refresh the account, view account or usage details, greet, change appearance, toggle window preferences, return to the bottom-right corner, or exit. See the translation table below.
 - **Transparent click-through areas:** fully transparent parts of the window do not block clicks on windows underneath.
 - **Start and stop with Codex:** the plugin launches the pet without a console window. The pet exits after Codex has been absent for 15 seconds. A single-instance lock prevents duplicates.
@@ -101,6 +100,7 @@ The current pet interface and preview images use Chinese. This English README do
 | `显示用量信息` | Show usage statistics |
 | `用量详情` | Usage details |
 | `打个招呼` | Greet the pet |
+| `切换角色` | Switch character |
 | `换个形象` | Next appearance |
 | `始终置顶` | Always on top |
 | `不抢焦点` | Do not steal input focus |
@@ -252,7 +252,8 @@ Exit the pet using `退出`, or stop it manually before updating. Some image edi
 ## Artwork and attribution
 
 - **Code:** MIT licensed; see [LICENSE](LICENSE).
-- **Character artwork:** bundled assets are unofficial illustrations adapted from circulating DeepSeek sticker packs, including images from the Zhihu post “想求一些 DeepSeek 表情包？”, plus user-provided references and repairs described in [artwork notes](docs/artwork.md). Original artwork belongs to its respective creators. Assets are included as example appearances and will be removed or replaced if a rights holder objects. You can replace them with your own artwork.
+- CrossPet created the **GPT dragon** artwork based on ZipZipPipe’s character design. The ten resized and padded PNGs are distributed under [CC BY-NC-SA 4.0](pet/assets/gpt/CREDITS.md).
+- **Whale maid artwork:** bundled assets are unofficial illustrations adapted from circulating DeepSeek sticker packs, including images from the Zhihu post “想求一些 DeepSeek 表情包？”, plus user-provided references and repairs described in [artwork notes](docs/artwork.md). Original artwork belongs to its respective creators. Assets are included as example appearances and will be removed or replaced if a rights holder objects. You can replace them with your own artwork.
 - **Writing animation:** the four-frame atlas was generated using the same character as a reference and is an unofficial example asset.
 - **Blink frames:** `pet-blink.png` preserves the original default character's closed-eye expression. Its matching `pet-normal.png` was edited with the built-in ImageGen tool and resized to 320×400. The prompt requested changing only the closed eyes to open blue eyes while preserving the character, pose, clothing, framing, and transparent background. This pair is used only for the default appearance.
 - This is a personal project, unaffiliated with and not endorsed by OpenAI or DeepSeek. Names and marks including Codex, ChatGPT, and DeepSeek belong to their respective owners.

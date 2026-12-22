@@ -321,11 +321,9 @@ function Import-Bitmap {
   param([string]$Path)
   $loaded = [System.Drawing.Bitmap]::FromFile($Path)
   try {
-    $copy = New-Object System.Drawing.Bitmap($loaded.Width, $loaded.Height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-    $graphics = [System.Drawing.Graphics]::FromImage($copy)
-    $graphics.DrawImageUnscaled($loaded, 0, 0)
-    $graphics.Dispose()
-    return $copy
+    # Clone pixel coordinates directly. DrawImageUnscaled still scales by embedded DPI.
+    $rect = [Drawing.Rectangle]::new(0, 0, $loaded.Width, $loaded.Height)
+    return $loaded.Clone($rect, [Drawing.Imaging.PixelFormat]::Format32bppArgb)
   } finally {
     $loaded.Dispose()
   }
@@ -340,41 +338,60 @@ $script:WorkingBounds = @()
 $script:WorkingCellW = 0
 $script:WorkingCellH = 0
 
-$workingAtlasPath = Join-Path $script:AssetDir 'pet-working-atlas-v1.png'
-if (Test-Path -LiteralPath $workingAtlasPath) {
-  $script:WorkingAtlas = Import-Bitmap -Path $workingAtlasPath
-  $script:WorkingCellW = [int]($script:WorkingAtlas.Width / 2)
-  $script:WorkingCellH = [int]($script:WorkingAtlas.Height / 2)
-  foreach ($frameIndex in 0..3) {
-    $cell = [System.Drawing.Rectangle]::new(($frameIndex % 2) * $script:WorkingCellW,
-      [int][Math]::Floor($frameIndex / 2) * $script:WorkingCellH, $script:WorkingCellW, $script:WorkingCellH)
-    $cellBitmap = $script:WorkingAtlas.Clone($cell, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-    try { $script:WorkingBounds += ,([PetArt]::AlphaBounds($cellBitmap, 8)) }
-    finally { $cellBitmap.Dispose() }
+$script:Character = 'deepseek'
+$script:CharacterLooks = @{}
+
+function Set-PetCharacter {
+  param([ValidateSet('deepseek','gpt')][string]$Name)
+  $directory = if ($Name -eq 'gpt') { Join-Path $script:AssetDir 'gpt' } else { $script:AssetDir }
+  $looks = @(Get-PetLookFiles -AssetDirectory $directory)
+  if (-not $looks.Count) { return $false }
+
+  foreach ($sprite in $script:Sprites.Values) { $sprite.Dispose() }
+  $script:Sprites = @{}
+  if ($script:WorkingAtlas) { $script:WorkingAtlas.Dispose() }
+  $script:WorkingAtlas = $null
+  $script:WorkingBounds = @()
+  $script:Character = $Name
+  $script:LookFiles = $looks
+  $workingAtlasPath = Join-Path $directory 'pet-working-atlas-v1.png'
+  if (Test-Path -LiteralPath $workingAtlasPath) {
+    $script:WorkingAtlas = Import-Bitmap -Path $workingAtlasPath
+    $script:WorkingCellW = [int]($script:WorkingAtlas.Width / 2)
+    $script:WorkingCellH = [int]($script:WorkingAtlas.Height / 2)
+    foreach ($frameIndex in 0..3) {
+      $cell = [System.Drawing.Rectangle]::new(($frameIndex % 2) * $script:WorkingCellW,
+        [int][Math]::Floor($frameIndex / 2) * $script:WorkingCellH, $script:WorkingCellW, $script:WorkingCellH)
+      $cellBitmap = $script:WorkingAtlas.Clone($cell, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+      try { $script:WorkingBounds += ,([PetArt]::AlphaBounds($cellBitmap, 8)) }
+      finally { $cellBitmap.Dispose() }
+    }
+    $script:WorkingMaxWidth = ($script:WorkingBounds | ForEach-Object { $_[2] } | Measure-Object -Maximum).Maximum
   }
-}
 
-# 可轮换的形象：pet-base.png 打头，其余 pet-look-*.png 按名字排序
-$script:LookFiles = @(Get-PetLookFiles -AssetDirectory $script:AssetDir)
-if ($script:LookFiles.Count -eq 0) {
-  throw "缺少立绘：$script:AssetDir 里既没有 pet-base.png，也没有 pet-look-*.png"
-}
+  # 表情真图：有就换脸，没有就用当前形象 + 程序化特效
+  foreach ($pose in 'happy', 'sad', 'sleepy', 'greeting', 'relaxed', 'hungry', 'request', 'thinking', 'working', 'dragging', 'reset') {
+    $file = Join-Path $directory ("pet-$pose.png")
+    if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { continue }
+    $script:Sprites[$pose] = Import-Bitmap -Path $file
+    # GPT 状态图同时可作常驻造型。鲸鱼的对应图片已含在 pet-look-* 中。
+    if ($Name -eq 'gpt') { $script:LookFiles += $file }
+  }
+  $script:SleepyBounds = $null
+  if ($script:Sprites.ContainsKey('sleepy')) {
+    $sleepySprite = $script:Sprites['sleepy']
+    $sleepyPixels = [PetArt]::AlphaBounds($sleepySprite, 8)
+    $script:SleepyBounds = @(
+      ($sleepyPixels[0] * $script:SpriteW / $sleepySprite.Width),
+      ($sleepyPixels[1] * $script:SpriteH / $sleepySprite.Height),
+      ($sleepyPixels[2] * $script:SpriteW / $sleepySprite.Width),
+      ($sleepyPixels[3] * $script:SpriteH / $sleepySprite.Height)
+    )
+  }
 
-# 表情真图：有就换脸，没有就用当前形象 + 程序化特效
-foreach ($name in 'happy', 'sad', 'sleepy', 'greeting', 'relaxed', 'hungry', 'request') {
-  $file = Join-Path $script:AssetDir ("pet-$name.png")
-  if (Test-Path -LiteralPath $file) { $script:Sprites[$name] = Import-Bitmap -Path $file }
-}
-$script:SleepyBounds = $null
-if ($script:Sprites.ContainsKey('sleepy')) {
-  $sleepySprite = $script:Sprites['sleepy']
-  $sleepyPixels = [PetArt]::AlphaBounds($sleepySprite, 8)
-  $script:SleepyBounds = @(
-    ($sleepyPixels[0] * $script:SpriteW / $sleepySprite.Width),
-    ($sleepyPixels[1] * $script:SpriteH / $sleepySprite.Height),
-    ($sleepyPixels[2] * $script:SpriteW / $sleepySprite.Width),
-    ($sleepyPixels[3] * $script:SpriteH / $sleepySprite.Height)
-  )
+  $preferred = $script:CharacterLooks[$Name]
+  if ($preferred -and (Set-Look -File $preferred)) { return $true }
+  return Set-Look -File $looks[0]
 }
 
 function Set-Look {
@@ -396,10 +413,11 @@ function Set-Look {
   $normalSprite = if ($script:Sprites.ContainsKey('normal')) { $script:Sprites['normal'] } else { $script:Sprites['base'] }
   $script:SubjectBounds = [PetArt]::AlphaBounds($normalSprite, 8)
   $script:LookIndex = $index
+  $script:CharacterLooks[$script:Character] = $resolved
   return $true
 }
 
-$null = Set-Look -File $script:LookFiles[0]
+if ($Preview -and -not (Set-PetCharacter -Name deepseek)) { throw "缺少立绘：$script:AssetDir" }
 
 $script:Color = @{
   Ok      = [System.Drawing.Color]::FromArgb(74, 222, 154)
@@ -682,6 +700,16 @@ function New-PetFrame {
   # 立绘：有对应表情图就用表情图，否则用主立绘 + 情绪特效
   # 缺少当前形象的闭眼帧时保留其常态，不压扁身体或换成其他角色姿势。
   $renderExpression = if ($Expression -eq 'blink' -and -not $script:Sprites.ContainsKey('blink')) { 'normal' } else { $Expression }
+  if ($script:Character -eq 'gpt') {
+    $renderExpression = switch ($renderExpression) {
+      'greeting' { 'sad' } # 被戳时鼓起脸
+      'happy'    { 'relaxed' }
+      'hungry'   { 'sleepy' }
+      'request'  { 'sleepy' }
+      default    { $renderExpression }
+    }
+    if ($Expression -eq 'working') { $Bob -= @(0, 4, 6, 4)[$AnimationFrame % 4] }
+  }
   $isWorking = $Expression -eq 'working' -and $null -ne $script:WorkingAtlas
   $dedicated = $isWorking -or $script:Sprites.ContainsKey($renderExpression)
   if ($isWorking) {
@@ -715,8 +743,7 @@ function New-PetFrame {
   if ($isWorking) {
     $index = $AnimationFrame % 4
     $bounds = $script:WorkingBounds[$index]
-    $maxWidth = ($script:WorkingBounds | ForEach-Object { $_[2] } | Measure-Object -Maximum).Maximum
-    $scale = $script:SpriteW / [double]$maxWidth
+    $scale = $script:SpriteW / [double]$script:WorkingMaxWidth
     # Anchor the desk to one baseline; transparent atlas margins must not cause jitter.
     $dest = [System.Drawing.RectangleF]::new(
       [float]($script:CanvasW / 2 - ($bounds[0] + $bounds[2] / 2) * $scale),
@@ -904,10 +931,19 @@ if ($Preview) {
     @{ Name = 'working-3'; Args = @{ Expression = 'working'; AnimationFrame = 3; BalanceText = '额度 5h 83%｜周 97%'; StatusColor = 'Ok'; Bob = 0 } }
   )
   $script:State = @{ ShowStats = $false; StatsText = '' }
+  if (Test-Path -LiteralPath (Join-Path $script:AssetDir 'gpt\pet-base.png')) {
+    foreach ($pose in 'normal','thinking','working','dragging','relaxed','sleepy','request','reset') {
+      $shots += @{ Name = "gpt-$pose"; Args = @{ Expression = $pose; BalanceText = '额度 5h 83%｜周 97%'; StatusColor = 'Ok'; SleepAnimationFrame = 8 } }
+    }
+  }
+  $previewReset = Get-QuotaResetText -Kind quota -Now ([DateTimeOffset]::UnixEpoch) -Windows @(
+    @{ Label = '5h'; ResetsAt = 17520 }, @{ Label = '周'; ResetsAt = 604740 }
+  )
   foreach ($shot in $shots) {
+    if ($shot.Name -eq 'gpt-normal') { $null = Set-PetCharacter -Name gpt }
     $script:State.ResetNoticeText = if ($shot.Name -eq 'quota-detail') { 'Codex 有 2 次全额度重置机会' } else { '' }
-    $script:State.ResetText = if ($shot.Name -like 'quota*') { '5h 重置还剩 4h 52m' } else { '' }
-    $script:State.ShowStats = ($shot.Name -in @('stats', 'quota', 'quota-detail', 'query-1', 'query-2', 'query-3', 'working-0', 'working-1', 'working-2', 'working-3'))
+    $script:State.ResetText = if ($shot.Args.BalanceText -like '额度*') { $previewReset } else { '' }
+    $script:State.ShowStats = ($shot.Name -like 'gpt-*' -or $shot.Name -in @('stats', 'quota', 'quota-detail', 'query-1', 'query-2', 'query-3', 'working-0', 'working-1', 'working-2', 'working-3'))
     $script:State.StatsText = if ($shot.Name -eq 'stats') { '用量 58.8M｜缓存 99%｜12.3k tok/s｜¥1.5/h' } elseif ($script:State.ShowStats) { '用量 80k｜缓存 66%｜1.2k tok/s' } else { '' }
     $splat = $shot.Args
     $frame = New-PetFrame @splat
@@ -924,6 +960,7 @@ if ($Preview) {
 $script:State = @{
   Expression      = 'normal'
   ExpressionUntil = [datetime]::MinValue
+  LookPreviewUntil = [datetime]::MinValue
   Bubble          = ''
   BubbleUntil     = [datetime]::MinValue
   BlinkUntil      = [datetime]::MinValue
@@ -992,8 +1029,14 @@ function Get-RenderedBubble {
 
 function Get-RenderedExpression {
   param([datetime]$Now = (Get-Date))
-  if ($script:State.TaskBusy -and $script:WorkingAtlas) { return 'working' }
+  if ($script:Drag.Active -and $script:Drag.Moved -and $script:Sprites.ContainsKey('dragging')) { return 'dragging' }
+  if ($script:Character -eq 'gpt' -and $Now -lt $script:State.LookPreviewUntil) { return 'normal' }
+  if ($script:State.TaskBusy) {
+    if ($script:State.TaskPhase -eq 'thinking' -and $script:Sprites.ContainsKey('thinking')) { return 'thinking' }
+    if ($script:WorkingAtlas -or $script:Sprites.ContainsKey('working')) { return 'working' }
+  }
   if ($script:State.Expression -eq 'sad' -and $script:State.LowBalance -and -not $script:State.LastError) {
+    if ($script:Character -eq 'gpt') { return 'request' }
     if ($script:State.AccountKind -eq 'quota' -and $script:Sprites.ContainsKey('request')) { return 'request' }
     if ($script:Sprites.ContainsKey('hungry')) { return 'hungry' }
   }
@@ -1005,14 +1048,15 @@ function Get-RenderedExpression {
 }
 
 function Get-WorkingFrame {
-  if (-not $script:State.TaskBusy) { return 0 }
+  param([string]$Expression = (Get-RenderedExpression))
+  if ($Expression -ne 'working') { return 0 }
   $elapsed = [Math]::Max(0, ([datetime]::UtcNow - $script:State.WorkStartedAt).TotalMilliseconds)
   return ([int][Math]::Floor($elapsed / 160) % 4)
 }
 
 function Get-SleepAnimationFrame {
-  param([datetime]$Now = [datetime]::UtcNow)
-  if ((Get-RenderedExpression) -ne 'sleepy') { return 0 }
+  param([datetime]$Now = [datetime]::UtcNow, [string]$Expression = (Get-RenderedExpression))
+  if ($Expression -ne 'sleepy') { return 0 }
   # 25 frames at 120 ms: a gentle three-second loop, independent of token speed.
   return [int]([Math]::Floor($Now.TimeOfDay.TotalMilliseconds / 120) % 25)
 }
@@ -1033,14 +1077,16 @@ function Update-PetTaskActivity {
 function Write-PetStatus {
   try {
     $file = Join-Path ([System.IO.Path]::GetTempPath()) 'balance-pet-status.json'
+    $expression = Get-RenderedExpression
     $payload = [ordered]@{
       updated_at  = (Get-Date).ToString('yyyy-MM-dd HH:mm:ss')
       pid         = $PID
       visible     = $script:Form.Visible
       handle      = [int64]0
       location    = "$($script:Form.Location.X),$($script:Form.Location.Y)"
-      expression  = Get-RenderedExpression
+      expression  = $expression
       look        = if ($script:LookFiles.Count -gt 0) { [System.IO.Path]::GetFileNameWithoutExtension($script:LookFiles[$script:LookIndex]) } else { $null }
+      character   = $script:Character
       lookCount   = $script:LookFiles.Count
       balance     = $script:State.BalanceText
       low         = $script:State.LowBalance
@@ -1064,8 +1110,8 @@ function Write-PetStatus {
       task_busy   = [bool]$script:State.TaskBusy
       active_tasks = $script:State.ActiveTasks
       task_phase  = $script:State.TaskPhase
-      animation_frame = Get-WorkingFrame
-      sleep_animation_frame = Get-SleepAnimationFrame
+      animation_frame = Get-WorkingFrame -Expression $expression
+      sleep_animation_frame = Get-SleepAnimationFrame -Expression $expression
     }
     try { $payload.handle = $script:Form.Handle.ToInt64() } catch { }
     ($payload | ConvertTo-Json -Compress) | Set-Content -LiteralPath $file -Encoding utf8
@@ -1076,8 +1122,8 @@ function Sync-Frame {
   param([switch]$Force)
   $bubble = Get-RenderedBubble
   $expression = Get-RenderedExpression
-  $animationFrame = Get-WorkingFrame
-  $sleepAnimationFrame = Get-SleepAnimationFrame
+  $animationFrame = Get-WorkingFrame -Expression $expression
+  $sleepAnimationFrame = Get-SleepAnimationFrame -Expression $expression
   $signature = "$expression|$animationFrame|$sleepAnimationFrame|$bubble|$($script:State.BalanceText)|$($script:State.StatusColor)|$($script:State.StatsText)|$($script:State.ShowStats)|$($script:State.ResetText)|$($script:State.ResetNoticeText)"
   if (-not $Force -and $signature -eq $script:State.LastSignature) { return }
   $script:State.LastSignature = $signature
@@ -1190,6 +1236,12 @@ function Complete-BalanceQuery {
     $script:State.BalanceValue = $display.Value
     $script:State.Currency = $display.Currency
     $script:State.AccountDetail = $display.Detail
+    if ($script:Character -eq 'gpt' -and -not $display.Low -and $display.Kind -eq 'quota' -and
+        (Test-QuotaWindowRenewed -Previous $script:State.ResetWindows -Current $display.ResetWindows)) {
+      $script:State.Expression = 'reset'
+      $script:State.ExpressionUntil = (Get-Date).AddSeconds(6)
+      $script:State.LastInteraction = Get-Date
+    }
     $script:State.ResetWindows = @($display.ResetWindows)
     $script:State.ResetText = Get-QuotaResetText -Kind $display.Kind -Windows $script:State.ResetWindows
     Update-PetResetNotice -State $script:State -Query $query
@@ -1228,6 +1280,8 @@ function Save-PetPosition {
       x         = $script:BaseX
       y         = $script:BaseY
       look      = if ($script:LookFiles.Count -gt 0) { $script:LookFiles[$script:LookIndex] } else { $null }
+      character = $script:Character
+      characterLooks = $script:CharacterLooks
       stats     = [bool]$script:State.ShowStats
       topMost   = [bool]$script:State.TopMost
       noActivate = [bool]$script:State.NoActivate
@@ -1245,7 +1299,17 @@ function Get-SavedState {
         $showSavedStats = if ($null -ne $saved.stats) { [bool]$saved.stats } else { $true }
         $savedTopMost = if ($saved.topMost -is [bool]) { $saved.topMost } else { $true }
         $savedNoActivate = if ($saved.noActivate -is [bool]) { $saved.noActivate } else { $true }
-        return @{ X = [int]$saved.x; Y = [int]$saved.y; Look = $saved.look; Stats = $showSavedStats; TopMost = $savedTopMost; NoActivate = $savedNoActivate; ResetNotices = @($saved.resetNotices | Where-Object { $_.Source }) }
+        return @{
+          X = [int]$saved.x
+          Y = [int]$saved.y
+          Look = $saved.look
+          Character = $saved.character
+          CharacterLooks = $saved.characterLooks
+          Stats = $showSavedStats
+          TopMost = $savedTopMost
+          NoActivate = $savedNoActivate
+          ResetNotices = @($saved.resetNotices | Where-Object { $_.Source })
+        }
       }
     }
   } catch { }
@@ -1274,8 +1338,15 @@ $script:Form = $form
 
 $workArea = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
 $saved = Get-SavedState
+$initialCharacter = if ($saved.Character -eq 'gpt') { 'gpt' } else { 'deepseek' }
+foreach ($name in 'deepseek','gpt') {
+  if ($saved.CharacterLooks.$name) { $script:CharacterLooks[$name] = $saved.CharacterLooks.$name }
+}
+if ($saved.Look) { $script:CharacterLooks[$initialCharacter] = $saved.Look }
+if (-not (Set-PetCharacter -Name $initialCharacter) -and -not (Set-PetCharacter -Name deepseek)) {
+  throw "缺少立绘：$script:AssetDir"
+}
 if ($saved) {
-  if ($saved.Look) { $null = Set-Look -File $saved.Look }
   $script:State.ShowStats = [bool]$saved.Stats
   $script:State.TopMost = [bool]$saved.TopMost
   $script:State.NoActivate = [bool]$saved.NoActivate
@@ -1364,6 +1435,27 @@ $form.Add_MouseUp({
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
 $itemRefresh = $menu.Items.Add('立即刷新余额')
 $itemTalk = $menu.Items.Add('打个招呼')
+$itemCharacter = $menu.Items.Add('切换角色')
+foreach ($entry in @(@('deepseek','DeepSeek 鲸鱼女仆'), @('gpt','GPT 娘 · 白龙'))) {
+  $choice = $itemCharacter.DropDownItems.Add($entry[1])
+  $choice.Tag = $entry[0]
+  $choice.Checked = $choice.Tag -eq $script:Character
+  $choice.Add_Click({
+    param($sender, $event)
+    if ($sender.Tag -eq $script:Character) { return }
+    if (Set-PetCharacter -Name $sender.Tag) {
+      foreach ($option in $itemCharacter.DropDownItems) { $option.Checked = $option.Tag -eq $script:Character }
+      $itemLook.Text = '换个形象（共 {0} 个）' -f $script:LookFiles.Count
+      $script:State.LastInteraction = Get-Date
+      $script:State.Expression = if ($script:State.LowBalance) { 'sad' } else { 'normal' }
+      Save-PetPosition
+      Write-PetStatus
+    } else {
+      Show-Bubble -Text '找不到这个角色的立绘' -Seconds 3
+    }
+    Sync-Frame -Force
+  })
+}
 $itemLook = $menu.Items.Add(('换个形象（共 {0} 个）' -f [Math]::Max(1, $script:LookFiles.Count)))
 $itemStats = $menu.Items.Add('显示用量信息')
 $itemStats.CheckOnClick = $true
@@ -1402,8 +1494,11 @@ $itemLook.Add_Click({
   }
   $next = ($script:LookIndex + 1) % $script:LookFiles.Count
   $null = Set-Look -File $script:LookFiles[$next]
+  $script:State.LastInteraction = Get-Date
+  if ($script:State.Expression -eq 'sleepy') { $script:State.Expression = 'normal' }
   Save-PetPosition
   Show-Bubble -Text ('形象 {0}/{1}' -f ($script:LookIndex + 1), $script:LookFiles.Count) -Seconds 3
+  if ($script:Character -eq 'gpt') { $script:State.LookPreviewUntil = $script:State.BubbleUntil }
   Sync-Frame -Force
 })
 $itemStats.Add_Click({
@@ -1455,12 +1550,12 @@ $animTimer.Add_Tick({
   if ($state.Bubble -and $now -gt $state.BubbleUntil) { $state.Bubble = '' }
 
   # 表情到期回落
-  if ($state.Expression -in @('happy', 'greeting', 'sad', 'blink') -and $now -gt $state.ExpressionUntil -and $now -gt $state.BlinkUntil) {
+  if ($state.Expression -in @('happy', 'greeting', 'sad', 'blink', 'reset') -and $now -gt $state.ExpressionUntil -and $now -gt $state.BlinkUntil) {
     if ($state.LowBalance) { $state.Expression = 'sad' } else { $state.Expression = 'normal' }
   }
 
   # 眨眼
-  if ($state.Expression -eq 'normal' -and $now -gt $state.NextBlinkAt) {
+  if ($state.Expression -eq 'normal' -and $now -gt $state.NextBlinkAt -and $script:Sprites.ContainsKey('blink')) {
     $state.Expression = 'blink'
     $state.BlinkUntil = $now.AddMilliseconds(140)
     $state.NextBlinkAt = $now.AddSeconds((Get-Random -Minimum 3 -Maximum 7))
